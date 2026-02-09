@@ -8,10 +8,10 @@ NNODES=1
 NODE_RANK=0
 WORLD_SIZE=$(($NPUS_PER_NODE*$NNODES))
 
-CKPT_SAVE_DIR="your model save ckpt path"
-DATA_PATH="your data path"
-TOKENIZER_MODEL="your tokenizer path"
-CKPT_LOAD_DIR="your model ckpt path"
+CKPT_LOAD_DIR="/sharedata/sy/ckpts/${EXP_NAME}"
+CKPT_SAVE_DIR="/sharedata/sy/ckpts/${EXP_NAME}"
+DATA_PATH="/sharedata/zimoliu/data/alpaca_zh_text_document"
+TOKENIZER_MODEL="/sharedata/zimoliu/models/Qwen2.5-7B-Instruct"
 TP=8
 PP=1
 
@@ -87,7 +87,7 @@ OUTPUT_ARGS="
     --eval-iters 0 \
 "
 
-torchrun $DISTRIBUTED_ARGS pretrain_gpt.py \
+torchrun $DISTRIBUTED_ARGS ../../../pretrain_gpt.py \
     $GPT_ARGS \
     $DATA_ARGS \
     $OUTPUT_ARGS \

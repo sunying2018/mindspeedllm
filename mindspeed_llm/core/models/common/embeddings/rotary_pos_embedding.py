@@ -3,6 +3,7 @@
 # Copyright (c) 2024, Huawei Technologies Co., Ltd. All rights reserved.
 
 from functools import wraps
+import inspect
 import math
 
 import torch
@@ -79,17 +80,26 @@ def rotary_embedding_init_wrapper(fn):
     @wraps(fn)
     def wrapper(self, *args, **kwargs):
         _args = get_args()
-        self.dim = kwargs['kv_channels']
+        # Megatron's RotaryEmbedding.__init__ is frequently called with positional args
+        # (e.g. from YarnRotaryEmbedding(super().__init__(kv_channels, rotary_percent, ...))).
+        # The original wrapper assumed `kv_channels` is always in kwargs, which breaks
+        # those call sites. Use signature binding so both positional/keyword work.
+        sig = inspect.signature(fn)
+        bound = sig.bind_partial(self, *args, **kwargs)
+
+        if 'kv_channels' not in bound.arguments:
+            raise KeyError('kv_channels')
+        self.dim = bound.arguments['kv_channels']
         if _args.rotary_base:
-            kwargs["rotary_base"] = _args.rotary_base
+            bound.arguments["rotary_base"] = _args.rotary_base
         if _args.partial_rotary_factor:
             head_dim = getattr(_args, "kv_channels", None) or _args.hidden_size // _args.num_attention_heads
-            kwargs['kv_channels'] = int(head_dim * _args.partial_rotary_factor)
+            bound.arguments['kv_channels'] = int(head_dim * _args.partial_rotary_factor)
         if _args.dynamic_factor and _args.dynamic_factor > 1:
             seq_len = _args.seq_length if _args.seq_length is not None and _args.seq_length > _args.max_position_embeddings else _args.max_position_embeddings
-            kwargs["rotary_base"] = _args.rotary_base * ((_args.dynamic_factor * seq_len / _args.max_position_embeddings) - (_args.dynamic_factor - 1)) ** (self.dim / (self.dim - 2))
+            bound.arguments["rotary_base"] = _args.rotary_base * ((_args.dynamic_factor * seq_len / _args.max_position_embeddings) - (_args.dynamic_factor - 1)) ** (self.dim / (self.dim - 2))
         
-        fn(self, *args, **kwargs)
+        fn(*bound.args, **bound.kwargs)
         
         if hasattr(_args, "rope_scaling_type") and _args.rope_scaling_type == "llama3":
             self.inv_freq = apply_llama3_scaling(self.inv_freq)

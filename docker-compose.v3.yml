@@ -1,0 +1,44 @@
+# Docker Compose 配置 - 方案3: 完全迁移环境
+# 使用方法: docker-compose -f docker-compose.v3.yml up -d
+
+version: '3.8'
+
+services:
+  mindspeed-llm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # 注意: 需要先修改 Dockerfile 启用方案2（完整安装）
+    image: mindspeed-llm:v3
+    container_name: mindspeed-llm-v3
+    volumes:
+      # 挂载昇腾工具包目录
+      - /usr/local/Ascend:/usr/local/Ascend:ro
+      # 挂载 apex 目录（如果存在）
+      - /sharedata/sy/apex:/sharedata/sy/apex:ro
+      # 挂载 torch_npu 目录（如果存在）
+      - /sharedata/zimoliu:/sharedata/zimoliu:ro
+      # 挂载项目目录（可选，用于开发）
+      - ./:/workspace/MindSpeed-LLM
+      # 挂载数据目录（可选）
+      - ./data:/workspace/data
+      - ./checkpoints:/workspace/checkpoints
+    devices:
+      # 挂载昇腾 NPU 设备（如果存在）
+      - /dev/davinci0:/dev/davinci0
+      - /dev/davinci_manager:/dev/davinci_manager
+      - /dev/devmm_svm:/dev/devmm_svm
+      - /dev/hisi_hdc:/dev/hisi_hdc
+    environment:
+      - ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+      - ASCEND_HOME_PATH=/usr/local/Ascend/ascend-toolkit/latest
+    command: >
+      bash -c "
+        source /opt/conda/etc/profile.d/conda.sh &&
+        conda activate py310 &&
+        bash /workspace/MindSpeed-LLM/install_local_packages.sh &&
+        bash
+      "
+    stdin_open: true
+    tty: true
+    privileged: false  # 根据需要设置为 true（不推荐，仅用于调试）

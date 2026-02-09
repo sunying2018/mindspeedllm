@@ -35,14 +35,21 @@ class CustomDotProductAttentionImpl:
     This module assumes FlashAttention kernels are available and enforces the constraint.
     """
 
-    def __init__(self,
-                 config,
-                 layer_number,
-                 attn_mask_type,
-                 attention_type,
-                 attention_dropout: float = None,
-                 softmax_scale: float = None,
-                 cp_comm_type: str = None):
+    def __init__(
+        self,
+        config,
+        layer_number,
+        attn_mask_type,
+        attention_type,
+        attention_dropout: float = None,
+        softmax_scale: float = None,
+        cp_comm_type: str = None,
+        # Megatron-Core spec builder may pass these when instantiating attention modules.
+        # For MLA, k/v channel dims may differ from config.kv_channels.
+        k_channels: int = None,
+        v_channels: int = None,  # pylint: disable=unused-argument
+        **kwargs,  # pylint: disable=unused-argument
+    ):
         """
         Args:
             config: TransformerConfig-like object containing model hyperparameters.
@@ -74,7 +81,9 @@ class CustomDotProductAttentionImpl:
         self.attn_mask_type = attn_mask_type  # unused for now
         self.attention_type = attention_type
 
-        projection_size = self.config.kv_channels * self.config.num_attention_heads
+        # Use explicit k_channels when provided (e.g. MLA), otherwise fall back to config.kv_channels.
+        kv_channels_qk = k_channels if k_channels is not None else self.config.kv_channels
+        projection_size = kv_channels_qk * self.config.num_attention_heads
 
         # Determine model-parallel world size (2D-TP or standard TP)
         world_size = args.tp_x if args.tp_2d else parallel_state.get_tensor_model_parallel_world_size()

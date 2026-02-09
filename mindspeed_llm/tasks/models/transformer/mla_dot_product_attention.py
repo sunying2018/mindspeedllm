@@ -32,7 +32,13 @@ class MlaDotProductAttention(DotProductAttention):
         args = get_args()
 
         self.scale_mask_softmax.scale = True
-        self.hidden_size_per_partition = args.num_attention_heads * args.v_head_dim
+        
+        # TP-aware: Use num_attention_heads per partition
+        # In dualpipev mode, config.num_attention_heads is the global value (e.g., 128)
+        # We need to divide by tensor_model_parallel_size to get the per-partition value (e.g., 64)
+        num_attention_heads_per_partition = config.num_attention_heads // config.tensor_model_parallel_size
+        self.hidden_size_per_partition = num_attention_heads_per_partition * args.v_head_dim
+        
         self.q_head_dim = args.qk_head_dim + args.qk_pos_emb_head_dim
         self.softmax_scale = self.q_head_dim ** (-0.5)
 

@@ -154,3 +154,83 @@ cython_debug/
 /logs/
 /model_from_hf/
 /model_weights/
+
+# Training artifacts
+*.ckpt
+*.pth
+*.pt
+*.safetensors
+*.bin
+*.h5
+*.pkl
+*.pickle
+*.log.*
+train.log*
+eval.log*
+inference.log*
+*.out
+*.err
+
+# Checkpoint directories
+checkpoints/
+checkpoint/
+ckpt/
+ckpts/
+saved_models/
+models/
+model_weights/
+model_from_hf/
+checkpoint-*/
+
+# Log directories (already covered by /logs/ but adding more patterns)
+**/logs/
+**/log/
+*.log.*
+examples/**/logs/
+examples/**/log/
+
+# Training outputs
+outputs/
+output/
+results/
+result/
+runs/
+wandb/
+tensorboard/
+tb_logs/
+mlruns/
+
+# Cache and temporary files
+.pkl_memoize_py3/
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Kernel meta files (compiled kernels)
+kernel_meta/
+**/kernel_meta/
+*.meta
+
+# Large data files
+*.json.gz
+*.jsonl.gz
+*.parquet
+*.arrow
+*.feather
+*.bin.gz
+
+# Fusion results
+fusion_result.json
+
+# Extra info directories
+extra-info/
+**/extra-info/
+examples/**/extra-info/
+data-dump/
+**/data-dump/
+
+# Exception info files
+exception_info.*
+*.o

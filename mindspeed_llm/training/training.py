@@ -422,7 +422,9 @@ def pretrain(train_valid_test_dataset_provider,
 
     args = get_args()
     timers = get_timers()
-
+    
+    writer = get_tensorboard_writer()
+    wandb_writer = get_wandb_writer()
 
     if args.log_progress:
         append_to_progress_log("Starting job")
@@ -693,6 +695,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                 decoupled_learning_rate = param_group['lr']
             else:
                 learning_rate = param_group['lr']
+        
         report_memory_flag = training_log(loss_dict, total_loss_dict,
                                           learning_rate,
                                           decoupled_learning_rate,
@@ -927,69 +930,104 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
 
     # learning rate will be None on ranks without trainable params, so we must gather across mp ranks
     learning_rate = reduce_max_stat_across_model_parallel_group(learning_rate)
+    
     # Tensorboard values.
     # Timer requires all the ranks to call.
     if args.log_timers_to_tensorboard and \
        (iteration % args.tensorboard_log_interval == 0):
         timers.write(timers_to_log, writer, iteration,
                      normalizer=total_iterations)
-    if writer and (iteration % args.tensorboard_log_interval == 0):
+    
+    # Log to tensorboard and wandb (decouple the conditions)
+    should_log = (iteration % args.tensorboard_log_interval == 0)
+    
+    if should_log:
+        # Log to WandB (independent of tensorboard writer)
         if wandb_writer:
-            wandb_writer.log({'samples vs steps': args.consumed_train_samples},
-                             iteration)
-        writer.add_scalar('learning-rate', learning_rate, iteration)
-        writer.add_scalar('learning-rate vs samples', learning_rate,
-                            args.consumed_train_samples)
-        if wandb_writer:
+            wandb_writer.log({'samples vs steps': args.consumed_train_samples}, iteration)
             wandb_writer.log({'learning-rate': learning_rate}, iteration)
-        if args.decoupled_lr is not None:
-            writer.add_scalar('decoupled-learning-rate', decoupled_learning_rate, iteration)
-        if args.skipped_train_samples > 0:
-            writer.add_scalar('skipped-train-samples', args.skipped_train_samples, iteration)
-            if wandb_writer:
+            if args.skipped_train_samples > 0:
                 wandb_writer.log({'skipped-train-samples': args.skipped_train_samples}, iteration)
-        writer.add_scalar('batch-size', batch_size, iteration)
-        writer.add_scalar('batch-size vs samples', batch_size,
-                          args.consumed_train_samples)
-        if wandb_writer:
             wandb_writer.log({'batch-size': batch_size}, iteration)
-        for key in loss_dict:
-            writer.add_scalar(key , loss_dict[key], iteration)
-            writer.add_scalar(key + ' vs samples', loss_dict[key],
+            
+            # Log losses to WandB
+            for key in loss_dict:
+                # Convert tensor to scalar for logging
+                loss_value = loss_dict[key].item() if isinstance(loss_dict[key], torch.Tensor) else loss_dict[key]
+                wandb_writer.log({key: loss_value}, iteration)
+            
+            # Log MTP losses from total_loss_dict (they're not in loss_dict)
+            for key in total_loss_dict:
+                if 'mtp_' in key and 'loss' in key and key not in loss_dict:
+                    # Convert tensor to scalar for logging
+                    mtp_loss_value = total_loss_dict[key].item() if isinstance(total_loss_dict[key], torch.Tensor) else total_loss_dict[key]
+                    wandb_writer.log({key: mtp_loss_value}, iteration)
+        
+        # Log to TensorBoard (if writer exists)
+        if writer:
+            writer.add_scalar('learning-rate', learning_rate, iteration)
+            writer.add_scalar('learning-rate vs samples', learning_rate,
+                                args.consumed_train_samples)
+            if args.decoupled_lr is not None:
+                writer.add_scalar('decoupled-learning-rate', decoupled_learning_rate, iteration)
+            if args.skipped_train_samples > 0:
+                writer.add_scalar('skipped-train-samples', args.skipped_train_samples, iteration)
+            writer.add_scalar('batch-size', batch_size, iteration)
+            writer.add_scalar('batch-size vs samples', batch_size,
                               args.consumed_train_samples)
-            if wandb_writer:
-                wandb_writer.log({key: loss_dict[key]}, iteration)
+            
+            for key in loss_dict:
+                # Convert tensor to scalar for logging
+                loss_value = loss_dict[key].item() if isinstance(loss_dict[key], torch.Tensor) else loss_dict[key]
+                writer.add_scalar(key , loss_value, iteration)
+                writer.add_scalar(key + ' vs samples', loss_value,
+                                  args.consumed_train_samples)
+            
+            # Log MTP losses from total_loss_dict (they're not in loss_dict)
+            for key in total_loss_dict:
+                if 'mtp_' in key and 'loss' in key and key not in loss_dict:
+                    # Convert tensor to scalar for logging
+                    mtp_loss_value = total_loss_dict[key].item() if isinstance(total_loss_dict[key], torch.Tensor) else total_loss_dict[key]
+                    writer.add_scalar(key, mtp_loss_value, iteration)
+                    writer.add_scalar(key + ' vs samples', mtp_loss_value,
+                                      args.consumed_train_samples)
+        
         if args.log_loss_scale_to_tensorboard:
-            writer.add_scalar('loss-scale', loss_scale, iteration)
-            writer.add_scalar('loss-scale vs samples', loss_scale,
-                              args.consumed_train_samples)
+            if writer:
+                writer.add_scalar('loss-scale', loss_scale, iteration)
+                writer.add_scalar('loss-scale vs samples', loss_scale,
+                                  args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'loss-scale': loss_scale}, iteration)
         if args.log_world_size_to_tensorboard:
-            writer.add_scalar('world-size', args.world_size, iteration)
-            writer.add_scalar('world-size vs samples', args.world_size,
-                              args.consumed_train_samples)
+            if writer:
+                writer.add_scalar('world-size', args.world_size, iteration)
+                writer.add_scalar('world-size vs samples', args.world_size,
+                                  args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'world-size': args.world_size}, iteration)
         if grad_norm is not None:
-            writer.add_scalar('grad-norm', grad_norm, iteration)
-            writer.add_scalar('grad-norm vs samples', grad_norm,
-                              args.consumed_train_samples)
+            if writer:
+                writer.add_scalar('grad-norm', grad_norm, iteration)
+                writer.add_scalar('grad-norm vs samples', grad_norm,
+                                  args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'grad-norm': grad_norm}, iteration)
         if num_zeros_in_grad is not None:
-            writer.add_scalar('num-zeros', num_zeros_in_grad, iteration)
-            writer.add_scalar('num-zeros vs samples', num_zeros_in_grad,
-                              args.consumed_train_samples)
+            if writer:
+                writer.add_scalar('num-zeros', num_zeros_in_grad, iteration)
+                writer.add_scalar('num-zeros vs samples', num_zeros_in_grad,
+                                  args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'num-zeros': num_zeros_in_grad}, iteration)
         if params_norm is not None:
-            writer.add_scalar('params-norm', params_norm, iteration)
-            writer.add_scalar('params-norm vs samples', params_norm,
-                              args.consumed_train_samples)
+            if writer:
+                writer.add_scalar('params-norm', params_norm, iteration)
+                writer.add_scalar('params-norm vs samples', params_norm,
+                                  args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'params-norm': params_norm}, iteration)
-        if args.log_memory_to_tensorboard:
+        if args.log_memory_to_tensorboard and writer:
             mem_stats = torch.cuda.memory_stats()
             writer.add_scalar(
                 "mem-reserved-bytes",
@@ -1053,6 +1091,16 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         attn_ratio = get_average_attn_ratio(args) * 100
         throughput = num_floating_point_operations(args, batch_size) / (
             elapsed_time_per_iteration * 10**12 * args.world_size)
+        
+        # Calculate tokens per second per device
+        tokens_per_second_per_device = (batch_size * args.seq_length) / (
+            elapsed_time_per_iteration * args.world_size)
+        
+        # Calculate MFU (Model FLOPs Utilization)
+        # Peak TFLOPS can be configured via environment variable, default to 300 for 910B
+        npu_peak_tflops = float(os.environ.get('NPU_PEAK_TFLOPS', '300'))
+        mfu = throughput / npu_peak_tflops * 100  # as percentage
+        
         clear_actual_attn_ratio()
 
         one_logger_utils.track_e2e_metrics(args.log_throughput, throughput)
@@ -1076,12 +1124,19 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
             elapsed_time_per_iteration * 1000.0)
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
+            log_string += f' tokens/s/device: {tokens_per_second_per_device:.1f} |'
+            log_string += f' MFU (%): {mfu:.2f} |'
             log_string += f' core attn ratio (%): {attn_ratio:.1f} |'
             if args.log_timers_to_tensorboard:
                 if writer:
                     writer.add_scalar('throughput', throughput, iteration)
+                    writer.add_scalar('tokens_per_second_per_device', tokens_per_second_per_device, iteration)
+                    writer.add_scalar('mfu_percent', mfu, iteration)
                 if wandb_writer:
                     wandb_writer.log({'throughput': throughput}, iteration)
+                    wandb_writer.log({'tokens_per_second_per_device': tokens_per_second_per_device}, iteration)
+                    wandb_writer.log({'mfu_percent': mfu}, iteration)
+        
         # Decoupled_learning_rate should be not None only on first and last pipeline stage.
         log_string += f' learning rate: {learning_rate:.6E} |'
         if args.decoupled_lr is not None and (mpu.is_pipeline_first_stage(ignore_virtual=True) or
@@ -1091,6 +1146,37 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         else:
             assert decoupled_learning_rate is None
         log_string += f' global batch size: {batch_size:5d} |'
+        
+        # CRITICAL FIX: Synchronize losses from rank 0 to all other ranks for WandB logging
+        # In pipeline parallelism, losses are only on certain ranks (e.g., ranks 0-7)
+        # Rank 0 always has the losses, so we broadcast from rank 0 to all ranks
+        if torch.distributed.is_initialized():
+            # Broadcast from rank 0 to all ranks
+            src_rank = 0
+            
+            # Step 1: Broadcast the loss keys from rank 0
+            if torch.distributed.get_rank() == src_rank:
+                loss_keys = [k for k in total_loss_dict.keys() 
+                           if k not in [advanced_iters_key, skipped_iters_key, nan_iters_key] 
+                           and isinstance(total_loss_dict[k], torch.Tensor)]
+            else:
+                loss_keys = None
+            
+            # Broadcast the list of keys
+            loss_keys_list = [loss_keys]
+            torch.distributed.broadcast_object_list(loss_keys_list, src=src_rank)
+            loss_keys = loss_keys_list[0]
+            
+            # Step 2: For each loss key, broadcast its value from rank 0
+            for key in loss_keys:
+                if torch.distributed.get_rank() != src_rank:
+                    # Create placeholder tensor on non-source ranks
+                    if key not in total_loss_dict:
+                        total_loss_dict[key] = torch.tensor([0.0], dtype=torch.float, device='cuda')
+                
+                # Broadcast the actual value from rank 0
+                torch.distributed.broadcast(total_loss_dict[key], src=src_rank)
+        
         for key in total_loss_dict:
             if key not in [advanced_iters_key, skipped_iters_key,
                            nan_iters_key]:
@@ -1098,6 +1184,9 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                       float(max(1, total_loss_dict[advanced_iters_key]))
                 if avg > 0.0:
                     log_string += ' {}: {:.6E} |'.format(key, avg)
+                    # Log to wandb at the SAME TIME as log_string
+                    if wandb_writer:
+                        wandb_writer.log({key: avg}, iteration)
                 total_loss_dict[key] = torch.tensor([0.0], dtype=torch.float, device='cuda')
         log_string += f' loss scale: {loss_scale:.1f} |'
         if grad_norm is not None:

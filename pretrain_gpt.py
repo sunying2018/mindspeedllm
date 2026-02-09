@@ -1,8 +1,6 @@
 # Copyright (c) 2023, HUAWEI CORPORATION.  All rights reserved.
 # Copyright (c) 2023, NVIDIA CORPORATION.  All rights reserved.
 """Pretrain GPT."""
-
-import os
 from functools import partial
 from typing import Union
 
@@ -35,8 +33,164 @@ from megatron.core.models.gpt.gpt_layer_specs import (
     get_gpt_layer_with_transformer_engine_spec,
     get_gpt_mtp_block_spec,
 )
+from megatron.core.models.gpt.kda_layer_specs import get_gpt_decoder_block_spec_mixed
 from mindspeed_llm.training.utils import  set_mtp_batch_list, get_mtp_batch_list
 from mindspeed_llm.core.transformer.multi_token_prediction import generate_mtp_batch_list_on_this_tp_rank
+
+
+def calculate_global_model_parameters(args, config=None):
+    print_rank_0("##################### calculate_global_model_parameters #####################")
+    """Calculate total model parameters before TP/PP splitting.
+    
+    This function calculates the global parameter count based on model configuration,
+    independent of tensor parallel, pipeline parallel, or other parallelism strategies.
+    
+    Args:
+        args: Training arguments
+        config: Model config (optional, will use args if not provided)
+        
+    Returns:
+        int: Total number of parameters in the model
+    """
+    if config is None:
+        # Extract from args
+        hidden_size = args.hidden_size
+        num_layers = args.num_layers
+        num_attention_heads = args.num_attention_heads
+        ffn_hidden_size = args.ffn_hidden_size
+        vocab_size = args.padded_vocab_size
+        max_position_embeddings = args.max_position_embeddings
+        position_embedding_type = args.position_embedding_type
+        untie_embeddings = args.untie_embeddings_and_output_weights
+        num_experts = getattr(args, 'num_experts', 0)
+        moe_layer_freq = getattr(args, 'moe_layer_freq', 0)
+        moe_ffn_hidden_size = getattr(args, 'moe_ffn_hidden_size', ffn_hidden_size)
+        moe_shared_expert_intermediate_size = getattr(args, 'moe_shared_expert_intermediate_size', 0)
+        disable_bias_linear = getattr(args, 'disable_bias_linear', False)
+    else:
+        # Extract from config
+        hidden_size = config.hidden_size
+        num_layers = config.num_layers
+        num_attention_heads = config.num_attention_heads
+        ffn_hidden_size = config.ffn_hidden_size
+        vocab_size = config.vocab_size
+        max_position_embeddings = config.max_position_embeddings
+        position_embedding_type = config.position_embedding_type
+        untie_embeddings = config.untie_embeddings_and_output_weights
+        num_experts = getattr(config, 'num_experts', 0)
+        moe_layer_freq = getattr(config, 'moe_layer_freq', 0)
+        moe_ffn_hidden_size = getattr(config, 'moe_ffn_hidden_size', ffn_hidden_size)
+        moe_shared_expert_intermediate_size = getattr(config, 'moe_shared_expert_intermediate_size', 0)
+        disable_bias_linear = getattr(config, 'disable_bias_linear', False)
+    
+    head_dim = hidden_size // num_attention_heads
+    
+    # Calculate parameters per transformer layer
+    # Attention parameters
+    # QKV projections: 3 * hidden_size * hidden_size (weight) + 3 * hidden_size (bias if not disabled)
+    qkv_weight = 3 * hidden_size * hidden_size
+    qkv_bias = 0 if disable_bias_linear else 3 * hidden_size
+    # Output projection: hidden_size * hidden_size (weight) + hidden_size (bias if not disabled)
+    attn_out_weight = hidden_size * hidden_size
+    attn_out_bias = 0 if disable_bias_linear else hidden_size
+    attention_params_per_layer = qkv_weight + qkv_bias + attn_out_weight + attn_out_bias
+    
+    # Layer norm parameters (2 per layer: attention + FFN)
+    # Each layer norm: hidden_size (weight) + hidden_size (bias)
+    layer_norm_params_per_layer = 2 * hidden_size * 2  # 2 layer norms, each with weight and bias
+    
+    # FFN parameters (for dense layers)
+    # Up projection: hidden_size * ffn_hidden_size (weight) + ffn_hidden_size (bias if not disabled)
+    ffn_up_weight = hidden_size * ffn_hidden_size
+    ffn_up_bias = 0 if disable_bias_linear else ffn_hidden_size
+    # Down projection: ffn_hidden_size * hidden_size (weight) + hidden_size (bias if not disabled)
+    ffn_down_weight = ffn_hidden_size * hidden_size
+    ffn_down_bias = 0 if disable_bias_linear else hidden_size
+    ffn_params_per_layer = ffn_up_weight + ffn_up_bias + ffn_down_weight + ffn_down_bias
+    
+    # Calculate number of MoE layers
+    num_moe_layers = 0
+    num_dense_layers = num_layers
+    if num_experts > 0 and moe_layer_freq > 0:
+        # Calculate based on moe_layer_freq
+        if isinstance(moe_layer_freq, int) and moe_layer_freq > 0:
+            num_moe_layers = num_layers // moe_layer_freq
+            num_dense_layers = num_layers - num_moe_layers
+        else:
+            # If moe_layer_freq is a pattern, approximate
+            num_moe_layers = num_layers // 2  # Approximation
+            num_dense_layers = num_layers - num_moe_layers
+    
+    # MoE parameters per layer (if applicable)
+    moe_params_per_layer = 0
+    if num_moe_layers > 0:
+        # Router: hidden_size * num_experts (weight) + num_experts (bias)
+        router_weight = hidden_size * num_experts
+        router_bias = num_experts  # Router typically has bias
+        # Expert FFN: num_experts * (2 * hidden_size * moe_ffn_hidden_size + biases)
+        expert_up_weight = num_experts * hidden_size * moe_ffn_hidden_size
+        expert_up_bias = 0 if disable_bias_linear else num_experts * moe_ffn_hidden_size
+        expert_down_weight = num_experts * moe_ffn_hidden_size * hidden_size
+        expert_down_bias = 0 if disable_bias_linear else num_experts * hidden_size
+        expert_ffn_params = expert_up_weight + expert_up_bias + expert_down_weight + expert_down_bias
+        # Shared expert (if applicable)
+        shared_expert_params = 0
+        if moe_shared_expert_intermediate_size > 0:
+            shared_up_weight = hidden_size * moe_shared_expert_intermediate_size
+            shared_up_bias = 0 if disable_bias_linear else moe_shared_expert_intermediate_size
+            shared_down_weight = moe_shared_expert_intermediate_size * hidden_size
+            shared_down_bias = 0 if disable_bias_linear else hidden_size
+            shared_expert_params = shared_up_weight + shared_up_bias + shared_down_weight + shared_down_bias
+        moe_params_per_layer = router_weight + router_bias + expert_ffn_params + shared_expert_params
+    
+    # Parameters per transformer layer
+    dense_layer_params = attention_params_per_layer + ffn_params_per_layer + layer_norm_params_per_layer
+    if num_moe_layers > 0:
+        moe_layer_params = attention_params_per_layer + moe_params_per_layer + layer_norm_params_per_layer
+        total_layer_params = dense_layer_params * num_dense_layers + moe_layer_params * num_moe_layers
+    else:
+        total_layer_params = dense_layer_params * num_layers
+    
+    # Embedding parameters
+    # Token embeddings: vocab_size * hidden_size (weight only, no bias)
+    embedding_params = vocab_size * hidden_size
+    
+    # Position embeddings (if applicable)
+    position_embedding_params = 0
+    if position_embedding_type == 'learned_absolute':
+        position_embedding_params = max_position_embeddings * hidden_size
+    
+    # Output layer parameters
+    if untie_embeddings:
+        # Separate output weights: vocab_size * hidden_size (weight only, no bias)
+        output_params = vocab_size * hidden_size
+    else:
+        # Shared with embeddings: 0 (already counted)
+        output_params = 0
+    
+    # Total parameters
+    total_params = total_layer_params + embedding_params + position_embedding_params + output_params
+    
+    return int(total_params)
+
+
+def format_parameter_count(num_params: int) -> str:
+    """Format parameter count in human-readable format.
+    
+    Args:
+        num_params: Number of parameters
+        
+    Returns:
+        str: Formatted string (e.g., "7.0B", "125M")
+    """
+    if num_params >= 1e9:
+        return f"{num_params / 1e9:.2f}B"
+    elif num_params >= 1e6:
+        return f"{num_params / 1e6:.2f}M"
+    elif num_params >= 1e3:
+        return f"{num_params / 1e3:.2f}K"
+    else:
+        return str(num_params)
 
 
 def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megatron.legacy.model.GPTModel]:
@@ -61,12 +215,19 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
         config = core_transformer_config_from_yaml(args, "language_model")
     else:
         config = core_transformer_config_from_args(args)
-
     if not args.use_legacy_models:
         if args.spec is not None:
             transformer_layer_spec = import_module(args.spec)
         else:
-            if use_te:
+            # Check if hybrid MLA/KDA attention is enabled
+            attn_layer_type_freq = getattr(args, 'attn_layer_type_freq', 0)
+            if attn_layer_type_freq != 0:
+                # Use mixed attention spec for hybrid MLA/KDA
+                transformer_layer_spec = get_gpt_decoder_block_spec_mixed(
+                    attn_layer_type_freq=attn_layer_type_freq,
+                    use_transformer_engine=use_te,
+                )
+            elif use_te:
                 transformer_layer_spec = get_gpt_layer_with_transformer_engine_spec(args.num_experts, args.moe_grouped_gemm)
             else:
                 transformer_layer_spec = get_gpt_layer_local_spec(args.num_experts, args.moe_grouped_gemm)
@@ -90,6 +251,34 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
             rope_scaling=args.use_rope_scaling,
             mtp_block_spec=mtp_block_spec,
         )
+        
+        # Calculate and print global model parameters (before TP/PP splitting)
+        try:
+            global_params = calculate_global_model_parameters(args, config)
+            formatted_params = format_parameter_count(global_params)
+            print_rank_0("\n" + "="*80)
+            print_rank_0("Global Model Parameters (Before TP/PP Splitting)")
+            print_rank_0("="*80)
+            print_rank_0(f"Total Parameters: {global_params:,} ({formatted_params})")
+            print_rank_0(f"  - Hidden Size: {config.hidden_size}")
+            print_rank_0(f"  - Number of Layers: {config.num_layers}")
+            print_rank_0(f"  - Number of Attention Heads: {config.num_attention_heads}")
+            print_rank_0(f"  - FFN Hidden Size: {config.ffn_hidden_size}")
+            print_rank_0(f"  - Vocabulary Size: {config.vocab_size}")
+            if hasattr(config, 'num_experts') and config.num_experts > 0:
+                print_rank_0(f"  - Number of Experts: {config.num_experts}")
+                print_rank_0(f"  - MoE Layer Frequency: {getattr(args, 'moe_layer_freq', 0)}")
+            print_rank_0("="*80 + "\n")
+        except Exception as e:
+            print_rank_0(f"Warning: Failed to calculate global model parameters: {e}")
+        
+        # Print model structure
+        print_rank_0("\n" + "="*80)
+        print_rank_0("Model Structure")
+        print_rank_0("="*80)
+        print_rank_0(model)
+        print_rank_0("="*80 + "\n")
+        
     else:
         if not args.context_parallel_size == 1:
             raise ValueError("Context parallelism is only supported with Megatron Core!")
@@ -101,6 +290,25 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
             pre_process=pre_process,
             post_process=post_process
         )
+        # Calculate and print global model parameters (before TP/PP splitting)
+        try:
+            global_params = calculate_global_model_parameters(args, config)
+            formatted_params = format_parameter_count(global_params)
+            print_rank_0("\n" + "="*80)
+            print_rank_0("Global Model Parameters (Before TP/PP Splitting)")
+            print_rank_0("="*80)
+            print_rank_0(f"Total Parameters: {global_params:,} ({formatted_params})")
+            print_rank_0(f"  - Hidden Size: {args.hidden_size}")
+            print_rank_0(f"  - Number of Layers: {args.num_layers}")
+            print_rank_0(f"  - Number of Attention Heads: {args.num_attention_heads}")
+            print_rank_0(f"  - FFN Hidden Size: {args.ffn_hidden_size}")
+            print_rank_0(f"  - Vocabulary Size: {args.padded_vocab_size}")
+            if hasattr(args, 'num_experts') and args.num_experts > 0:
+                print_rank_0(f"  - Number of Experts: {args.num_experts}")
+                print_rank_0(f"  - MoE Layer Frequency: {getattr(args, 'moe_layer_freq', 0)}")
+            print_rank_0("="*80 + "\n")
+        except Exception as e:
+            print_rank_0(f"Warning: Failed to calculate global model parameters: {e}")
 
     return model
 

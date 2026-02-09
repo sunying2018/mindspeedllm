@@ -24,8 +24,23 @@ from mindspeed_llm.core.transformer.custom_layers.transformer_engine import PTNo
 
 def get_gpt_layer_local_spec_wrapper(fn):
     @wraps(fn)
-    def wrapper(num_experts: int = None, moe_grouped_gemm: bool = False, qk_layernorm: bool = False):
-        res = fn(num_experts, moe_grouped_gemm, qk_layernorm)
+    def wrapper(
+        num_experts: int = None,
+        moe_grouped_gemm: bool = False,
+        qk_layernorm: bool = False,
+        **kwargs,
+    ):
+        """Wrapper to override LN modules while remaining forward-compatible.
+
+        Megatron-Core's `get_gpt_layer_local_spec` signature may evolve (e.g. adding
+        `multi_latent_attention`, `normalization`, etc). When pipeline schedules like
+        dualpipev call into spec builders, those extra kwargs must not crash here.
+        """
+        try:
+            res = fn(num_experts, moe_grouped_gemm, qk_layernorm, **kwargs)
+        except TypeError:
+            # Fallback for older function signatures.
+            res = fn(num_experts, moe_grouped_gemm, qk_layernorm)
 
         res.submodules.input_layernorm = PTNorm
         res.submodules.pre_mlp_layernorm = PTNorm

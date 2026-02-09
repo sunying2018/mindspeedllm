@@ -1,0 +1,292 @@
+================================================================================
+Model Structure
+================================================================================
+GPTModel(
+  (embedding): LanguageModelEmbedding(
+    (word_embeddings): VocabParallelEmbedding()
+    (embedding_dropout): Dropout(p=0.0, inplace=False)
+  )
+  (decoder): TransformerBlock(
+    (layers): ModuleList(
+      (0-2): 3 x TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): KDASelfAttention(
+          (kda): KimiDeltaAttention(
+            (q_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (k_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (v_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (f_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (f_proj_up): Linear(in_features=56, out_features=7168, bias=False)
+            (b_proj): Linear(in_features=7168, out_features=128, bias=False)
+            (g_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (g_proj_up): Linear(in_features=56, out_features=7168, bias=True)
+            (o_norm): RMSNormGated()
+            (o_proj): Linear(in_features=7168, out_features=7168, bias=False)
+          )
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MLP(
+          (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=36864, bias=False, TP=2)
+          (linear_fc2): RowParallelLinear(in_features=18432, out_features=7168, bias=False, TP=2)
+        )
+      )
+      (3): TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): CustomMLASelfAttention(
+          (core_attention): MlaDotProductAttention(
+            (scale_mask_softmax): FusedScaleMaskSoftmax()
+            (attention_dropout): Dropout(p=0.0, inplace=False)
+          )
+          (linear_proj): RowParallelLinear(in_features=16384, out_features=7168, bias=False, TP=2)
+          (linear_qkv): LinearNoTP(in_features=7168, out_features=2112, bias=False)
+          (q_layernorm): RMSNorm()
+          (linear_qk_nope): ColumnParallelLinear(in_features=1536, out_features=16384, bias=False, TP=2)
+          (linear_qk_rope): ColumnParallelLinear(in_features=1536, out_features=8192, bias=False, TP=2)
+          (kv_layernorm): RMSNorm()
+          (linear_kv_nope): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (linear_v): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (dsa_indexer): IdentityOp()
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (4-6): 3 x TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): KDASelfAttention(
+          (kda): KimiDeltaAttention(
+            (q_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (k_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (v_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (f_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (f_proj_up): Linear(in_features=56, out_features=7168, bias=False)
+            (b_proj): Linear(in_features=7168, out_features=128, bias=False)
+            (g_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (g_proj_up): Linear(in_features=56, out_features=7168, bias=True)
+            (o_norm): RMSNormGated()
+            (o_proj): Linear(in_features=7168, out_features=7168, bias=False)
+          )
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (7): TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): CustomMLASelfAttention(
+          (core_attention): MlaDotProductAttention(
+            (scale_mask_softmax): FusedScaleMaskSoftmax()
+            (attention_dropout): Dropout(p=0.0, inplace=False)
+          )
+          (linear_proj): RowParallelLinear(in_features=16384, out_features=7168, bias=False, TP=2)
+          (linear_qkv): LinearNoTP(in_features=7168, out_features=2112, bias=False)
+          (q_layernorm): RMSNorm()
+          (linear_qk_nope): ColumnParallelLinear(in_features=1536, out_features=16384, bias=False, TP=2)
+          (linear_qk_rope): ColumnParallelLinear(in_features=1536, out_features=8192, bias=False, TP=2)
+          (kv_layernorm): RMSNorm()
+          (linear_kv_nope): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (linear_v): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (dsa_indexer): IdentityOp()
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (8-10): 3 x TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): KDASelfAttention(
+          (kda): KimiDeltaAttention(
+            (q_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (k_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (v_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (f_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (f_proj_up): Linear(in_features=56, out_features=7168, bias=False)
+            (b_proj): Linear(in_features=7168, out_features=128, bias=False)
+            (g_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (g_proj_up): Linear(in_features=56, out_features=7168, bias=True)
+            (o_norm): RMSNormGated()
+            (o_proj): Linear(in_features=7168, out_features=7168, bias=False)
+          )
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (11): TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): CustomMLASelfAttention(
+          (core_attention): MlaDotProductAttention(
+            (scale_mask_softmax): FusedScaleMaskSoftmax()
+            (attention_dropout): Dropout(p=0.0, inplace=False)
+          )
+          (linear_proj): RowParallelLinear(in_features=16384, out_features=7168, bias=False, TP=2)
+          (linear_qkv): LinearNoTP(in_features=7168, out_features=2112, bias=False)
+          (q_layernorm): RMSNorm()
+          (linear_qk_nope): ColumnParallelLinear(in_features=1536, out_features=16384, bias=False, TP=2)
+          (linear_qk_rope): ColumnParallelLinear(in_features=1536, out_features=8192, bias=False, TP=2)
+          (kv_layernorm): RMSNorm()
+          (linear_kv_nope): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (linear_v): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (dsa_indexer): IdentityOp()
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (12-14): 3 x TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): KDASelfAttention(
+          (kda): KimiDeltaAttention(
+            (q_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (k_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (v_proj): Linear(in_features=7168, out_features=7168, bias=False)
+            (f_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (f_proj_up): Linear(in_features=56, out_features=7168, bias=False)
+            (b_proj): Linear(in_features=7168, out_features=128, bias=False)
+            (g_proj_down): Linear(in_features=7168, out_features=56, bias=False)
+            (g_proj_up): Linear(in_features=56, out_features=7168, bias=True)
+            (o_norm): RMSNormGated()
+            (o_proj): Linear(in_features=7168, out_features=7168, bias=False)
+          )
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+      (15): TransformerLayer(
+        (input_layernorm): RMSNorm()
+        (self_attention): CustomMLASelfAttention(
+          (core_attention): MlaDotProductAttention(
+            (scale_mask_softmax): FusedScaleMaskSoftmax()
+            (attention_dropout): Dropout(p=0.0, inplace=False)
+          )
+          (linear_proj): RowParallelLinear(in_features=16384, out_features=7168, bias=False, TP=2)
+          (linear_qkv): LinearNoTP(in_features=7168, out_features=2112, bias=False)
+          (q_layernorm): RMSNorm()
+          (linear_qk_nope): ColumnParallelLinear(in_features=1536, out_features=16384, bias=False, TP=2)
+          (linear_qk_rope): ColumnParallelLinear(in_features=1536, out_features=8192, bias=False, TP=2)
+          (kv_layernorm): RMSNorm()
+          (linear_kv_nope): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (linear_v): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+          (dsa_indexer): IdentityOp()
+        )
+        (pre_cross_attn_layernorm): IdentityOp()
+        (cross_attention): IdentityOp()
+        (cross_attn_bda): IdentityFuncOp()
+        (pre_mlp_layernorm): RMSNorm()
+        (mlp): MoELayer(
+          (router): TopKRouter()
+          (experts): MindSpeedGmmExperts()
+          (shared_experts): SharedExpertMLP(
+            (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+            (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+          )
+        )
+      )
+    )
+    (final_layernorm): IdentityOp()
+  )
+  (mtp): MultiTokenPredictionBlock(
+    (layers): ModuleList(
+      (0): MultiTokenPredictionLayer(
+        (enorm): RMSNorm()
+        (hnorm): RMSNorm()
+        (eh_proj): ColumnParallelLinear(in_features=14336, out_features=7168, bias=False, TP=2)
+        (transformer_layer): TransformerLayer(
+          (input_layernorm): RMSNorm()
+          (self_attention): CustomMLASelfAttention(
+            (core_attention): MlaDotProductAttention(
+              (scale_mask_softmax): FusedScaleMaskSoftmax()
+              (attention_dropout): Dropout(p=0.0, inplace=False)
+            )
+            (linear_proj): RowParallelLinear(in_features=16384, out_features=7168, bias=False, TP=2)
+            (linear_qkv): LinearNoTP(in_features=7168, out_features=2112, bias=False)
+            (q_layernorm): RMSNorm()
+            (linear_qk_nope): ColumnParallelLinear(in_features=1536, out_features=16384, bias=False, TP=2)
+            (linear_qk_rope): ColumnParallelLinear(in_features=1536, out_features=8192, bias=False, TP=2)
+            (kv_layernorm): RMSNorm()
+            (linear_kv_nope): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+            (linear_v): ColumnParallelLinear(in_features=512, out_features=16384, bias=False, TP=2)
+            (dsa_indexer): IdentityOp()
+          )
+          (pre_cross_attn_layernorm): IdentityOp()
+          (cross_attention): IdentityOp()
+          (cross_attn_bda): IdentityFuncOp()
+          (pre_mlp_layernorm): RMSNorm()
+          (mlp): MoELayer(
+            (router): TopKRouter()
+            (experts): MindSpeedGmmExperts()
+            (shared_experts): SharedExpertMLP(
+              (linear_fc1): ColumnParallelLinear(in_features=7168, out_features=4096, bias=False, TP=2)
+              (linear_fc2): RowParallelLinear(in_features=2048, out_features=7168, bias=False, TP=2)
+            )
+          )
+        )
+        (final_layernorm): None
+      )
+    )
+    (final_layernorms): ModuleList(
+      (0): RMSNorm()
+    )
+  )
+  (final_layernorm): RMSNorm()
+  (output_layer): ColumnParallelLinear(in_features=7168, out_features=152064, bias=False, TP=2)
+)
+================================================================================
