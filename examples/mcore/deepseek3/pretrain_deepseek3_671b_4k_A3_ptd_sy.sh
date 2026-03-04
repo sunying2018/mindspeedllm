@@ -18,7 +18,7 @@ NODE_RANK=${NODE_RANK:-0}
 WORLD_SIZE=$(($NPUS_PER_NODE*$NNODES))
 
 PROJECT_DIR="npu_mindspeed"
-EXP_NAME="dsv3_adapt_pretrain_v3"
+EXP_NAME="dsv3_adapt_pretrain_0211"
 CKPT_LOAD_DIR="/sharedata/sy/ckpts/${EXP_NAME}"
 CKPT_SAVE_DIR="/sharedata/sy/ckpts/${EXP_NAME}"
 DATA_PATH="/sharedata/zimoliu/data/alpaca_zh_text_document"
