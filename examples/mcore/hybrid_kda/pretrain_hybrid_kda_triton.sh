@@ -458,7 +458,7 @@ CP_TYPE='ulysses_cp_algo'
 
 # Model configuration
 NUM_LAYERS=16
-SEQ_LEN=2048
+SEQ_LEN=4096
 MBS=2
 GBS=32
 TRAIN_ITERS=${TRAIN_ITERS:-2000}
